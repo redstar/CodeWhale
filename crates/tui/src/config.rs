@@ -2585,6 +2585,19 @@ pub struct Config {
     /// separately — we do NOT vendor bwrap.
     #[serde(alias = "preferBwrap")]
     pub prefer_bwrap: Option<bool>,
+    /// Additional paths to bind-mount read-only inside the bubblewrap
+    /// sandbox (Linux, `prefer_bwrap = true`). Each entry is a host path
+    /// mounted at the same path inside the container. Missing paths are
+    /// silently skipped. Device nodes are not accepted here — use
+    /// `bwrap_dev_roots` for those.
+    #[serde(default, alias = "bwrapRoRoots")]
+    pub bwrap_ro_roots: Vec<PathBuf>,
+    /// Additional device nodes to bind-mount read-write inside the
+    /// bubblewrap sandbox (Linux, `prefer_bwrap = true`). Each entry is a
+    /// host device path (e.g. `/dev/null`) mounted at the same path inside
+    /// the container with device access. Missing paths are silently skipped.
+    #[serde(default, alias = "bwrapDevRoots")]
+    pub bwrap_dev_roots: Vec<PathBuf>,
     #[serde(alias = "managedConfigPath")]
     pub managed_config_path: Option<String>,
     #[serde(alias = "requirementsPath")]
@@ -9284,6 +9297,16 @@ fn merge_config(base: Config, override_cfg: Config) -> Config {
         sandbox_url: override_cfg.sandbox_url.or(base.sandbox_url),
         sandbox_api_key: override_cfg.sandbox_api_key.or(base.sandbox_api_key),
         prefer_bwrap: override_cfg.prefer_bwrap.or(base.prefer_bwrap),
+        bwrap_ro_roots: if override_cfg.bwrap_ro_roots.is_empty() {
+            base.bwrap_ro_roots
+        } else {
+            override_cfg.bwrap_ro_roots
+        },
+        bwrap_dev_roots: if override_cfg.bwrap_dev_roots.is_empty() {
+            base.bwrap_dev_roots
+        } else {
+            override_cfg.bwrap_dev_roots
+        },
         managed_config_path: override_cfg
             .managed_config_path
             .or(base.managed_config_path),

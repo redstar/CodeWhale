@@ -374,6 +374,20 @@ sandbox_mode = "workspace-write" # read-only | workspace-write | danger-full-acc
 # prefer_bwrap = false  # default — use Landlock only
 #
 # Env override: DEEPSEEK_PREFER_BWRAP=true
+#
+# Additional mounts inside the bubblewrap sandbox (Linux, prefer_bwrap = true):
+#
+#   bwrap_ro_roots = ["/usr/lib64"]
+#     Bind-mount each path read-only at the same path inside the container.
+#     Missing paths are silently skipped; `/` is ignored (already covered by
+#     the whole-root read-only bind).
+#
+#   bwrap_dev_roots = ["/dev/null"]
+#     Bind-mount each device node read-write with device access (--dev-bind).
+#     Only character/block devices are accepted; other paths are skipped.
+#
+# bwrap_ro_roots = []
+# bwrap_dev_roots = []
 
 # auto_allow entries match by command prefix, not raw string.
 # See command_safety.rs for the prefix dictionary.

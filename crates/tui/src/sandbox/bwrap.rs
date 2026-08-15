@@ -79,6 +79,8 @@ pub fn is_available() -> bool {
 /// - `args` — arguments to pass to the program
 /// - `writable_roots` — policy-derived directories to remount read-write
 /// - `network_access` — whether to retain the caller's network namespace
+/// - `ro_roots` — additional paths to bind-mount read-only
+/// - `dev_roots` — additional device nodes to bind-mount read-write
 ///
 /// # Returns
 ///
@@ -90,10 +92,19 @@ pub fn build_bwrap_command(
     args: &[String],
     writable_roots: &[WritableRoot],
     network_access: bool,
+    ro_roots: &[PathBuf],
+    dev_roots: &[PathBuf],
 ) -> Vec<String> {
     let (writable_mounts, read_only_mounts) = safe_mounts(writable_roots);
-    let mut cmd: Vec<String> =
-        Vec::with_capacity(10 + args.len() + 3 * (writable_mounts.len() + read_only_mounts.len()));
+    let extra_ro_mounts = safe_ro_mounts(ro_roots);
+    let extra_dev_mounts = safe_dev_mounts(dev_roots);
+    let mut cmd: Vec<String> = Vec::with_capacity(
+        10 + args.len()
+            + 3 * (writable_mounts.len()
+                + read_only_mounts.len()
+                + extra_ro_mounts.len()
+                + extra_dev_mounts.len()),
+    );
 
     cmd.push(BWRAP_PATH.to_string());
 
@@ -121,6 +132,26 @@ pub fn build_bwrap_command(
     for root in read_only_mounts {
         let root = root.to_string_lossy().into_owned();
         cmd.push("--ro-bind".to_string());
+        cmd.push(root.clone());
+        cmd.push(root);
+    }
+
+    // Additional read-only roots requested by the user. Applied after the
+    // writable mounts so a configured read-only root cannot be made writable
+    // by a broader writable parent.
+    for root in extra_ro_mounts {
+        let root = root.to_string_lossy().into_owned();
+        cmd.push("--ro-bind".to_string());
+        cmd.push(root.clone());
+        cmd.push(root);
+    }
+
+    // Additional device nodes requested by the user. `--dev-bind` (not
+    // `--bind`) is required so the device node remains usable inside the
+    // container.
+    for root in extra_dev_mounts {
+        let root = root.to_string_lossy().into_owned();
+        cmd.push("--dev-bind".to_string());
         cmd.push(root.clone());
         cmd.push(root);
     }
@@ -179,6 +210,45 @@ fn existing_directory(path: &Path) -> Option<PathBuf> {
     canonical.is_dir().then_some(canonical)
 }
 
+/// Canonicalize user-requested read-only roots, keeping any existing path
+/// (directory or file) except `/` (already covered by the whole-root bind).
+#[cfg(target_os = "linux")]
+fn safe_ro_mounts(ro_roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut mounts = BTreeSet::new();
+    for root in ro_roots {
+        let Ok(canonical) = root.canonicalize() else {
+            continue;
+        };
+        if canonical == Path::new("/") {
+            continue;
+        }
+        mounts.insert(canonical);
+    }
+    mounts.into_iter().collect()
+}
+
+/// Canonicalize user-requested device nodes, keeping only character or block
+/// devices. `--dev-bind` requires a real device node to be useful.
+#[cfg(target_os = "linux")]
+fn safe_dev_mounts(dev_roots: &[PathBuf]) -> Vec<PathBuf> {
+    use std::os::unix::fs::FileTypeExt;
+
+    let mut mounts = BTreeSet::new();
+    for root in dev_roots {
+        let Ok(canonical) = root.canonicalize() else {
+            continue;
+        };
+        let Ok(metadata) = std::fs::metadata(&canonical) else {
+            continue;
+        };
+        let file_type = metadata.file_type();
+        if file_type.is_char_device() || file_type.is_block_device() {
+            mounts.insert(canonical);
+        }
+    }
+    mounts.into_iter().collect()
+}
+
 /// Detect a failure attributable to the bubblewrap boundary.
 #[cfg(target_os = "linux")]
 pub fn detect_denial(exit_code: i32, stderr: &str) -> bool {
@@ -214,6 +284,8 @@ mod tests {
             &["-c".to_string(), "echo hi".to_string()],
             &[WritableRoot::new(cwd.to_path_buf())],
             false,
+            &[],
+            &[],
         );
 
         // Should start with bwrap
@@ -240,7 +312,7 @@ mod tests {
     fn read_only_command_does_not_remount_the_working_directory_writable() {
         let dir = tempfile::tempdir().expect("tempdir");
         let cwd = dir.path();
-        let cmd = build_bwrap_command(cwd, "true", &[], &[], false);
+        let cmd = build_bwrap_command(cwd, "true", &[], &[], false, &[], &[]);
 
         assert!(!cmd.iter().any(|arg| arg == "--bind"));
         assert!(!cmd.iter().any(|arg| arg == "--share-net"));
@@ -266,7 +338,7 @@ mod tests {
             WritableRoot::new(dir.path().join("missing")),
             WritableRoot::new(PathBuf::from("/")),
         ];
-        let cmd = build_bwrap_command(&workspace, "true", &[], &roots, true);
+        let cmd = build_bwrap_command(&workspace, "true", &[], &roots, true, &[], &[]);
 
         for root in [&workspace, &extra] {
             let canonical = root.canonicalize().expect("canonical root");
@@ -299,6 +371,62 @@ mod tests {
                 && args[1].as_str() == path.as_ref()
                 && args[2].as_str() == path.as_ref()
         })
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn extra_ro_and_dev_roots_are_mounted_with_the_right_flags() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cwd = dir.path();
+        let ro_dir = dir.path().join("ro");
+        std::fs::create_dir_all(&ro_dir).expect("ro dir");
+
+        let cmd = build_bwrap_command(
+            cwd,
+            "true",
+            &[],
+            &[],
+            false,
+            &[
+                ro_dir.clone(),
+                dir.path().join("missing"),
+                PathBuf::from("/"),
+            ],
+            &[PathBuf::from("/dev/null"), dir.path().join("missing-dev")],
+        );
+
+        // Read-only root is mounted with --ro-bind.
+        assert!(has_mount(
+            &cmd,
+            "--ro-bind",
+            &ro_dir.canonicalize().expect("canonical ro dir")
+        ));
+        // Missing paths and `/` are skipped (the whole-root bind is the only
+        // `/` ro-bind).
+        assert!(!cmd.iter().any(|arg| arg.ends_with("/missing")));
+        let slash_ro_binds = cmd
+            .windows(3)
+            .filter(|args| args[0] == "--ro-bind" && args[1] == "/" && args[2] == "/")
+            .count();
+        assert_eq!(slash_ro_binds, 1);
+
+        // /dev/null is a character device and is mounted with --dev-bind.
+        if std::path::Path::new("/dev/null").exists() {
+            assert!(has_mount(&cmd, "--dev-bind", Path::new("/dev/null")));
+        }
+        assert!(!cmd.iter().any(|arg| arg.ends_with("/missing-dev")));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn non_device_paths_are_not_dev_bound() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let regular = dir.path().join("regular");
+        std::fs::write(&regular, b"x").expect("regular file");
+
+        let cmd = build_bwrap_command(dir.path(), "true", &[], &[], false, &[], &[regular.clone()]);
+
+        assert!(!cmd.iter().any(|arg| arg == "--dev-bind"));
     }
 
     #[test]

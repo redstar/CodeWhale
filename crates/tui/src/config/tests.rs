@@ -5,6 +5,7 @@ use std::env;
 use std::ffi::OsString;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -233,6 +234,26 @@ max_continuations = 0
 "#,
     )?;
     assert_eq!(config.goal_max_continuations(), 0);
+
+    Ok(())
+}
+
+#[test]
+fn bwrap_extra_mounts_parse_from_top_level_keys() -> Result<()> {
+    // Absent keys default to empty.
+    let config: Config = toml::from_str("")?;
+    assert!(config.bwrap_ro_roots.is_empty());
+    assert!(config.bwrap_dev_roots.is_empty());
+
+    // Explicit keys parse as path lists.
+    let config: Config = toml::from_str(
+        r#"
+bwrap_ro_roots = ["/usr/lib64"]
+bwrap_dev_roots = ["/dev/null"]
+"#,
+    )?;
+    assert_eq!(config.bwrap_ro_roots, vec![PathBuf::from("/usr/lib64")]);
+    assert_eq!(config.bwrap_dev_roots, vec![PathBuf::from("/dev/null")]);
 
     Ok(())
 }

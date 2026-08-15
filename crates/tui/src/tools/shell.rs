@@ -1563,6 +1563,12 @@ impl ShellManager {
         self.sandbox_manager.set_prefer_bwrap(prefer);
     }
 
+    /// Set the additional bubblewrap mounts (read-only roots and device nodes).
+    pub fn set_bwrap_extra_mounts(&mut self, ro_roots: Vec<PathBuf>, dev_roots: Vec<PathBuf>) {
+        self.sandbox_manager
+            .set_bwrap_extra_mounts(ro_roots, dev_roots);
+    }
+
     /// Return the OS sandbox wrapper this shell manager is configured and able
     /// to apply to commands.
     pub fn configured_sandbox_type(&self) -> Option<SandboxType> {

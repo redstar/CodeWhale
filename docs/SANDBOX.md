@@ -60,6 +60,8 @@ file. The wrapper derives its mounts and network namespace from the resolved
   --ro-bind / / \
   --bind <writable-root> <writable-root> ... \
   --ro-bind <protected-descendant> <protected-descendant> ... \
+  --ro-bind <extra-ro-root> <extra-ro-root> ... \
+  --dev-bind <extra-dev-root> <extra-dev-root> ... \
   --chdir <cwd> \
   -- <program> <args>
 ```
@@ -70,6 +72,27 @@ additional roots, `/tmp` and `TMPDIR` unless excluded, and verified Git
 worktree metadata roots. Existing `.codewhale` and `.deepseek` descendants are
 remounted read-only after their writable parent. Missing paths, non-directory
 paths, and `/` are not promoted to writable mounts.
+
+### Additional mounts
+
+Two top-level config keys add mounts beyond the policy-derived set:
+
+```toml
+prefer_bwrap = true
+bwrap_ro_roots = ["/usr/lib64"]
+bwrap_dev_roots = ["/dev/null"]
+```
+
+- `bwrap_ro_roots` bind-mounts each path read-only at the same path inside the
+  container. Missing paths are skipped, and `/` is ignored (already covered by
+  the whole-root read-only bind).
+- `bwrap_dev_roots` bind-mounts each device node read-write with device access
+  (`--dev-bind`). Only character/block devices are accepted; other paths are
+  skipped. `--dev-bind` (not `--bind`) is required so the device node remains
+  usable inside the container.
+
+Both are applied after the writable mounts so a configured read-only root
+cannot be made writable by a broader writable parent.
 
 For `read-only`, there are no writable binds, so the working directory remains
 inside the read-only root view. `--unshare-all` isolates the network namespace
@@ -179,6 +202,9 @@ Denial attribution is intentionally conservative:
 - Bubblewrap ignores a configured writable root if it is missing, is not a
   directory, or canonicalizes to `/`; a path can also disappear between policy
   resolution and wrapper launch.
+- Bubblewrap ignores a configured `bwrap_ro_roots` entry if it is missing or
+  canonicalizes to `/`, and a `bwrap_dev_roots` entry unless it is a character
+  or block device.
 - Seatbelt profiles are generated at runtime and must be tested against the
   commands they are expected to support.
 - No current local wrapper is advertised on Windows.

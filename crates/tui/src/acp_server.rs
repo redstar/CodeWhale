@@ -1869,10 +1869,21 @@ fn build_acp_tool_registry(
         .with_shell_policy(shell_policy)
         .with_elevated_sandbox_policy(sandbox_policy);
     match context.shell_manager.lock() {
-        Ok(mut manager) => manager.set_prefer_bwrap(config.prefer_bwrap.unwrap_or(false)),
-        Err(poisoned) => poisoned
-            .into_inner()
-            .set_prefer_bwrap(config.prefer_bwrap.unwrap_or(false)),
+        Ok(mut manager) => {
+            manager.set_prefer_bwrap(config.prefer_bwrap.unwrap_or(false));
+            manager.set_bwrap_extra_mounts(
+                config.bwrap_ro_roots.clone(),
+                config.bwrap_dev_roots.clone(),
+            );
+        }
+        Err(poisoned) => {
+            let mut manager = poisoned.into_inner();
+            manager.set_prefer_bwrap(config.prefer_bwrap.unwrap_or(false));
+            manager.set_bwrap_extra_mounts(
+                config.bwrap_ro_roots.clone(),
+                config.bwrap_dev_roots.clone(),
+            );
+        }
     }
     if let Some(backend) = sandbox_backend {
         context = context.with_sandbox_backend(backend);

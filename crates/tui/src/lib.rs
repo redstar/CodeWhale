@@ -2098,7 +2098,10 @@ async fn run_async_main_dispatch(
                 let config = load_config_from_cli(&cli)?;
                 run_features_command(&config, command)
             }
-            Commands::Sandbox(args) => run_sandbox_command(args),
+            Commands::Sandbox(args) => {
+                let config = load_config_from_cli(&cli)?;
+                run_sandbox_command(args, &config)
+            }
             Commands::Serve(args) => {
                 let workspace = cli.workspace.clone().unwrap_or_else(|| {
                     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
@@ -8699,7 +8702,7 @@ fn save_mcp_config(path: &Path, cfg: &McpConfig) -> Result<()> {
     Ok(())
 }
 
-fn run_sandbox_command(args: SandboxArgs) -> Result<()> {
+fn run_sandbox_command(args: SandboxArgs, config: &Config) -> Result<()> {
     use crate::sandbox::{CommandSpec, SandboxManager};
 
     let SandboxCommand::Run {
@@ -8728,7 +8731,11 @@ fn run_sandbox_command(args: SandboxArgs) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("Command is required"))?;
     let spec =
         CommandSpec::program(program, args.to_vec(), cwd.clone(), timeout).with_policy(policy);
-    let manager = SandboxManager::new();
+    let mut manager = SandboxManager::with_bwrap_preference(config.prefer_bwrap.unwrap_or(false));
+    manager.set_bwrap_extra_mounts(
+        config.bwrap_ro_roots.clone(),
+        config.bwrap_dev_roots.clone(),
+    );
     let exec_env = manager.prepare(&spec);
 
     let mut cmd = Command::new(exec_env.program());
@@ -11230,6 +11237,8 @@ async fn run_exec_agent(
             execution_config.subagent_heartbeat_timeout_secs_for_provider(effective_provider),
         ),
         prefer_bwrap: execution_config.prefer_bwrap.unwrap_or(false),
+        bwrap_ro_roots: execution_config.bwrap_ro_roots.clone(),
+        bwrap_dev_roots: execution_config.bwrap_dev_roots.clone(),
         memory_enabled: execution_config.memory_enabled(),
         memory_path: execution_config.memory_path(),
         speech_output_dir: execution_config.speech_output_dir(),

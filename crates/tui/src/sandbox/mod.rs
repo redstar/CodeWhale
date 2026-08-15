@@ -393,6 +393,13 @@ pub struct SandboxManager {
     /// When true and bwrap is executable on Linux, route commands through
     /// bubblewrap (#2184).
     prefer_bwrap: bool,
+
+    /// Additional paths to bind-mount read-only inside the bubblewrap sandbox.
+    bwrap_ro_roots: Vec<PathBuf>,
+
+    /// Additional device nodes to bind-mount read-write inside the bubblewrap
+    /// sandbox.
+    bwrap_dev_roots: Vec<PathBuf>,
 }
 
 impl SandboxManager {
@@ -416,6 +423,12 @@ impl SandboxManager {
     pub fn set_prefer_bwrap(&mut self, prefer: bool) {
         self.prefer_bwrap = prefer;
         self.sandbox_available = None;
+    }
+
+    /// Set the additional bubblewrap mounts (read-only roots and device nodes).
+    pub fn set_bwrap_extra_mounts(&mut self, ro_roots: Vec<PathBuf>, dev_roots: Vec<PathBuf>) {
+        self.bwrap_ro_roots = ro_roots;
+        self.bwrap_dev_roots = dev_roots;
     }
 
     /// Check if sandboxing is available.
@@ -464,7 +477,9 @@ impl SandboxManager {
             SandboxType::MacosSeatbelt => Self::prepare_seatbelt(spec),
 
             #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
-            SandboxType::LinuxBubblewrap => Self::prepare_bwrap(spec),
+            SandboxType::LinuxBubblewrap => {
+                Self::prepare_bwrap(spec, &self.bwrap_ro_roots, &self.bwrap_dev_roots)
+            }
 
             #[cfg(target_os = "windows")]
             SandboxType::Windows => Self::prepare_windows(spec),
@@ -517,7 +532,7 @@ impl SandboxManager {
 
     /// Prepare a bubblewrap-sandboxed execution environment (Linux).
     #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
-    fn prepare_bwrap(spec: &CommandSpec) -> ExecEnv {
+    fn prepare_bwrap(spec: &CommandSpec, ro_roots: &[PathBuf], dev_roots: &[PathBuf]) -> ExecEnv {
         let writable_roots = spec.sandbox_policy.get_writable_roots(&spec.cwd);
         let command = bwrap::build_bwrap_command(
             &spec.cwd,
@@ -525,6 +540,8 @@ impl SandboxManager {
             &spec.args,
             &writable_roots,
             spec.sandbox_policy.has_network_access(),
+            ro_roots,
+            dev_roots,
         );
 
         let mut env = spec.env.clone();

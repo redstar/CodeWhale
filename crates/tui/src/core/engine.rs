@@ -393,6 +393,13 @@ pub struct EngineConfig {
     /// When true and `/usr/bin/bwrap` is executable on Linux, route exec_shell
     /// through bubblewrap (#2184).
     pub prefer_bwrap: bool,
+    /// Additional paths to bind-mount read-only inside the bubblewrap sandbox
+    /// (Linux, `prefer_bwrap = true`). Mirrors `bwrap_ro_roots` from config.
+    pub bwrap_ro_roots: Vec<PathBuf>,
+    /// Additional device nodes to bind-mount read-write inside the bubblewrap
+    /// sandbox (Linux, `prefer_bwrap = true`). Mirrors `bwrap_dev_roots` from
+    /// config.
+    pub bwrap_dev_roots: Vec<PathBuf>,
     /// Tool override and plugin configuration (`[tools]` table in config.toml).
     /// Applied to the per-turn tool registry after built-in tools are registered.
     /// When `None`, no overrides or plugin loading occurs.
@@ -486,6 +493,8 @@ impl Default for EngineConfig {
             ),
             tools_always_load: HashSet::new(),
             prefer_bwrap: false,
+            bwrap_ro_roots: Vec::new(),
+            bwrap_dev_roots: Vec::new(),
             verbosity: None,
             tools: None,
             workspace_follow_symlinks: false,
@@ -1264,8 +1273,21 @@ impl Engine {
             .clone()
             .unwrap_or_else(|| new_shared_shell_manager(config.workspace.clone()));
         match shell_manager.lock() {
-            Ok(mut manager) => manager.set_prefer_bwrap(config.prefer_bwrap),
-            Err(poisoned) => poisoned.into_inner().set_prefer_bwrap(config.prefer_bwrap),
+            Ok(mut manager) => {
+                manager.set_prefer_bwrap(config.prefer_bwrap);
+                manager.set_bwrap_extra_mounts(
+                    config.bwrap_ro_roots.clone(),
+                    config.bwrap_dev_roots.clone(),
+                );
+            }
+            Err(poisoned) => {
+                let mut manager = poisoned.into_inner();
+                manager.set_prefer_bwrap(config.prefer_bwrap);
+                manager.set_bwrap_extra_mounts(
+                    config.bwrap_ro_roots.clone(),
+                    config.bwrap_dev_roots.clone(),
+                );
+            }
         }
         let file_read_tracker = new_shared_file_read_tracker();
         let lsp_manager = Arc::new(match config.lsp_config.clone() {
